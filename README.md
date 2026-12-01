@@ -2,7 +2,7 @@
   <img src="./photo.png" alt="Team on an E-Scooter" width="600"/>
 </div>
 
-# Scooter Rebalancing Solver (`benchmarks-v2`)
+# Scooter Rebalancing Solver
 
 A high-performance C++ solver for dynamic electric scooter rebalancing on a weighted road graph with time-dependent road closures (`benchmarks-v2`).
 
