@@ -60,3 +60,34 @@ HACKATHON/
 ├── run_v2.py                   # Batch evaluation and comparison runner
 ├── vizualizator.html           # Interactive web route visualizer
 └── README.md                   # Project documentation
+```
+Build and Run
+1. Compile the C++ Solver
+Bash
+
+g++ -O2 -std=c++17 -static solver_v2.cpp -o solver_v2.exe
+
+2. Solve and Evaluate a Single Case
+Bash
+
+mkdir -p results
+./solver_v2.exe benchmarks_v2/cases/edge_closure_detour.json results/sol.json
+python benchmarks_v2/benchmark.py evaluate benchmarks_v2/cases/edge_closure_detour.json results/sol.json
+
+3. Run All 1,000 Scenarios
+Bash
+
+python run_v2.py
+
+This writes per-case metrics to results/v2_comparison.csv, saves individual solution JSON files to results/solutions/, and prints the summary table.
+Route Visualization (vizualizator.html)
+
+    Open vizualizator.html in any modern web browser.
+
+    In the 1 · Benchmark input panel, load:
+
+        📂 Case JSON — a scenario file from benchmarks_v2/cases/ (e.g., hard_morning_s11.json);
+
+        🚚 Solution JSON — the corresponding output file from results/solutions/.
+
+    Click ▶ Start to animate van trajectories, scooter pickups/drop-offs, and road-closure detours.
