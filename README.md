@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="team_scooter.png" alt="Team on an E-Scooter" width="600"/>
+</div>
+
 # 🛴 Smart Rebalancing and Routing of Shared Scooters
 
 > **Course:** Introduction to Artificial Intelligence (Fall 2026) — Innopolis University  
@@ -52,51 +56,9 @@ For every scenario, the solver outputs all deliverables specified in the hackath
 ### Compilation
 ```bash
 g++ -O3 -std=c++17 main.cpp -o rebalancer
-
-```
-
-### Execution
-
-```bash
-./rebalancer
-
-```
-
-Upon launch, the program automatically:
-
-1. Runs the **Easy / Medium / Hard** benchmark suite comparing `Greedy Baseline` vs. `A* + Local Search`.
-2. Simulates a **Morning Peak** scenario (`5x5` city graph, `3` vans) and prints the full initial plan.
-3. Simulates a **Real-Time Road Blockage** at $t = 5.0\text{ min}$ right ahead of `Van #1` and prints the re-planned routes.
-4. Enters **Interactive Mode**, allowing you to block any road (`u v`) in real time and observe instant route recalculation.
-
----
-
-## 📈 Benchmark Results (Greedy Baseline vs. A* + Local Search)
-
-| Scenario | Greedy Time | A* + LS Time | Greedy Distance | A* + LS Distance | Unresolved |
-| --- | --- | --- | --- | --- | --- |
-| **Easy** (4×4, 2 vans, Morning) | 77 min | **50 min** (-35%) | 42.22 km | **30.72 km** | 0 |
-| **Medium** (5×5, 3 vans, Daytime) | 55 min | **44 min** (-20%) | 59.08 km | **51.84 km** | 0 |
-| **Medium** (5×5, 4 vans, Evening) | 41 min | **41 min** (0%) | 37.60 km | **36.72 km** | 0 |
-| **Hard** (7×7, 5 vans, Night) | 45 min | **36 min** (-20%) | 70.56 km | **68.70 km** | 0 |
-
----
-
-## 📁 Project Structure
-
-```text
-├── main.cpp        # City graph generator, A* pathfinder, Hill Climbing solver, real-time simulator
-├── README.md       # Project documentation, methodology, and benchmark results
-└── .gitignore      # C++ build artifacts and IDE exclusions
-
-```
-
----
-
-## 👥 Team & Contributions
-
-* **Member 1:** Core C++ Architecture, A* Pathfinder & Hill Climbing Local Search
-* **Member 2:** Real-Time Event Simulation & Dynamic Route Re-planning
-* **Member 3:** Benchmark Suite Design & Comparative Evaluation
-* **Member 4:** Presentation, Visuals & Documentation
-* **Member 5:** Edge-Case Testing & Validation
+ExecutionBash./rebalancer
+Upon launch, the program automatically:Runs the Easy / Medium / Hard benchmark suite comparing Greedy Baseline vs. A* + Local Search.Simulates a Morning Peak scenario (5x5 city graph, 3 vans) and prints the full initial plan.Simulates a Real-Time Road Blockage at $t = 5.0\text{ min}$ right ahead of Van #1 and prints the re-planned routes.Enters Interactive Mode, allowing you to block any road (u v) in real time and observe instant route recalculation.📈 Benchmark Results (Greedy Baseline vs. A* + Local Search)ScenarioGreedy TimeA* + LS TimeGreedy DistanceA* + LS DistanceUnresolvedEasy (4×4, 2 vans, Morning)77 min50 min (-35%)42.22 km30.72 km0Medium (5×5, 3 vans, Daytime)55 min44 min (-20%)59.08 km51.84 km0Medium (5×5, 4 vans, Evening)41 min41 min (0%)37.60 km36.72 km0Hard (7×7, 5 vans, Night)45 min36 min (-20%)70.56 km68.70 km0📁 Project StructurePlaintext├── main.cpp           # City graph generator, A* pathfinder, Hill Climbing solver, real-time simulator
+├── team_scooter.png   # Team cover illustration
+├── README.md          # Project documentation, methodology, and benchmark results
+└── .gitignore         # C++ build artifacts and IDE exclusions
+👥 Team & ContributionsUpdate this section with your team name and member roles before making the repository public after the defense deadline.Member 1: Core C++ Architecture, A* Pathfinder & Hill Climbing Local SearchMember 2: Real-Time Event Simulation & Dynamic Route Re-planningMember 3: Benchmark Suite Design & Comparative EvaluationMember 4: Presentation, Visuals & DocumentationMember 5: Edge-Case Testing & Validation
