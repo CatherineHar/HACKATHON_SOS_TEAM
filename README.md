@@ -61,7 +61,7 @@ HACKATHON/
 ├── vizualizator.html           # Interactive web route visualizer
 └── README.md                   # Project documentation
 ```
-Build and Run
+## Build and Run
 1. Compile the C++ Solver
 Bash
 
