@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="team_scooter.png" alt="Team on an E-Scooter" width="600"/>
+  <img src="team_scooter.png" alt="photo" width="600"/>
 </div>
 
 # 🛴 Smart Rebalancing and Routing of Shared Scooters
