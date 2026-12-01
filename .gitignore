@@ -1,0 +1,32 @@
+# Compiled C++ binaries and object files
+rebalancer
+rebalancer.exe
+solver
+solver.exe
+*.exe
+*.out
+*.app
+*.o
+*.obj
+*.dSYM/
+
+# Build directories
+build/
+cmake-build-*/
+out/
+
+# Python / Benchmark artifacts (если остались локально)
+__pycache__/
+results/
+*.csv
+
+# IDE and editor settings
+.vscode/
+.idea/
+*.suo
+*.user
+*.sln.docstates
+
+# OS generated files
+.DS_Store
+Thumbs.db
