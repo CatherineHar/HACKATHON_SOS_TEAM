@@ -17,7 +17,7 @@ The solver generates complete van routes with explicit road edge sequences (`edg
 | :--- | :--- |
 | **Ekaterina Kharamanian & Sofia Chanpalova** | **Base Solver (`solver_v2.cpp`):** Time-Dependent A\* routing, multi-stop capacity-aware planner, online dynamic re-planning & detour logging |
 | **Alexander Sergeev & Kamilla Salimova** | **Advanced Charging Solver (`solver_charging.cpp`):** Battery & charging depot model, multi-seed planners (`immediate`, `deferred`, `nowait`), Tabu Search optimization |
-| **Veronika Drozd** | **Interactive Visualizer (`vizualizator.html`):** HTML5 Canvas map engine, Base & Advanced Charging modes, real-time animation & interactive road blocking |
+| **Veronika Drozd** | **Interactive Visualizer (`vizualizator.html`):** HTML5 Canvas map engine, Base & Advanced Charging modes, real-time animation |
 | **Evgeniia Zakharova** | **Presentation & Analysis:** Benchmark results analysis, `greedy` vs. C++ statistical evaluation, slide deck & defense structure |
 
 ---
