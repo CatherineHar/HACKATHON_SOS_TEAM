@@ -1,8 +1,6 @@
 # Compiled C++ binaries and object files
-rebalancer
-rebalancer.exe
-solver
-solver.exe
+solver_v2
+solver_charging
 *.exe
 *.out
 *.app
@@ -15,10 +13,17 @@ build/
 cmake-build-*/
 out/
 
-# Python / Benchmark artifacts (если остались локально)
+# Python artifacts
 __pycache__/
-results/
-*.csv
+*.py[cod]
+.venv/
+venv/
+
+# Generated benchmark solutions (keep summary CSVs in results/)
+results/solutions/
+results/charging/
+results/*.json
+*.reroutes.json
 
 # IDE and editor settings
 .vscode/
