@@ -56,6 +56,32 @@ struct RouteOut {
     vector<StopOut> stops;
 };
 
+struct PlannedStop {
+    string station_id;
+    int pickup = 0;
+    int drop = 0;
+};
+
+struct PlannedRoute {
+    string truck_id;
+    vector<PlannedStop> stops;
+};
+
+struct RerouteLog {
+    double at_minute = 0.0;
+    string truck_id;
+    string node_id;
+    string station_id;
+    vector<string> closed_edge_ids;
+    vector<string> old_edge_ids;
+    vector<string> new_edge_ids;
+};
+
+struct Event {
+    double at_minute = 0.0;
+    vector<int> edge_idxs;
+};
+
 struct CaseV2 {
     string id;
     string difficulty;
@@ -66,6 +92,7 @@ struct CaseV2 {
     vector<vector<int>> adj;
     vector<Station> stations;
     vector<Truck> trucks;
+    vector<Event> events;
 
     int find_node(const string& nid) const {
         for (size_t i = 0; i < nodes.size(); ++i) {
@@ -361,7 +388,8 @@ double heuristic_min(const CaseV2& c, int u, int goal) {
     return (d / 50.0) * 60.0;
 }
 
-PathResult time_dependent_astar(const CaseV2& c, int start_node, int goal_node, double depart_min) {
+PathResult time_dependent_astar(const CaseV2& c, int start_node, int goal_node, double depart_min,
+                                const vector<char>* closed_now = nullptr) {
     if (start_node == goal_node) {
         return {true, depart_min, 0.0, {}};
     }
@@ -407,7 +435,11 @@ PathResult time_dependent_astar(const CaseV2& c, int start_node, int goal_node, 
         for (int ei : c.adj[u]) {
             if (ei < 0 || ei >= static_cast<int>(c.edges.size())) continue;
             const Edge& e = c.edges[ei];
-            if (cur_t + EPS >= e.close_at) continue;
+            if (closed_now) {
+                if ((*closed_now)[ei]) continue;
+            } else if (cur_t + EPS >= e.close_at) {
+                continue;
+            }
             double nt = cur_t + e.travel_minutes;
             double nkm = best_km[u] + e.distance_km;
             if (nt <= c.deadline_minutes + EPS) {
@@ -614,6 +646,185 @@ vector<RouteOut> solve_case_v2(const CaseV2& c) {
 }
 
 // ==========================================
+// Dynamic simulation with online re-planning
+// ==========================================
+static int station_node_idx(const CaseV2& c, const string& sid) {
+    for (const auto& s : c.stations) {
+        if (s.id == sid) return s.node_idx;
+    }
+    return -1;
+}
+
+static vector<PlannedRoute> build_stop_plan(const CaseV2& c) {
+    vector<RouteOut> routes;
+    if (!solve_multistop(c, routes)) routes = solve_pairwise(c);
+
+    vector<PlannedRoute> plan(c.trucks.size());
+    for (size_t i = 0; i < c.trucks.size(); ++i) {
+        plan[i].truck_id = c.trucks[i].id;
+    }
+    for (const auto& r : routes) {
+        int ti = -1;
+        for (size_t i = 0; i < c.trucks.size(); ++i) {
+            if (c.trucks[i].id == r.truck_id) { ti = static_cast<int>(i); break; }
+        }
+        if (ti < 0) continue;
+        for (const auto& s : r.stops) {
+            PlannedStop ps;
+            ps.station_id = s.station_id;
+            ps.pickup = s.pickup;
+            ps.drop = s.drop;
+            plan[ti].stops.push_back(move(ps));
+        }
+    }
+    return plan;
+}
+
+struct VanSim {
+    int node = -1;
+    double time = 0.0;
+    int load = 0;
+    int stop_idx = 0;
+    vector<string> path;
+    int path_pos = 0;
+    vector<string> leg_edges;
+    RouteOut out;
+    vector<RerouteLog> reroutes;
+};
+
+struct SimPQ {
+    double time;
+    int truck;
+    bool operator>(const SimPQ& o) const { return time > o.time; }
+};
+
+static vector<RouteOut> simulate_dynamic(const CaseV2& c, const vector<PlannedRoute>& plan,
+                                         vector<RerouteLog>& log) {
+    int n_tr = static_cast<int>(c.trucks.size());
+    int n_edges = static_cast<int>(c.edges.size());
+    vector<VanSim> vans(n_tr);
+    for (int t = 0; t < n_tr; ++t) {
+        vans[t].node = c.trucks[t].start_node_idx;
+        vans[t].time = 0.0;
+        vans[t].load = c.trucks[t].initial_load;
+        vans[t].out.truck_id = c.trucks[t].id;
+    }
+
+    vector<char> closed_now(n_edges, 0);
+    size_t ev = 0;
+
+    for (int t = 0; t < n_tr; ++t) {
+        if (plan[t].stops.empty()) continue;
+        int target = station_node_idx(c, plan[t].stops[0].station_id);
+        PathResult pr = time_dependent_astar(c, vans[t].node, target, 0.0, &closed_now);
+        if (pr.found) {
+            vans[t].path = pr.edge_ids;
+            vans[t].path_pos = 0;
+        }
+    }
+
+    priority_queue<SimPQ, vector<SimPQ>, greater<SimPQ>> pq;
+    for (int t = 0; t < n_tr; ++t) {
+        if (!plan[t].stops.empty()) pq.push({0.0, t});
+    }
+
+    while (!pq.empty()) {
+        SimPQ cur = pq.top();
+        pq.pop();
+        double now = cur.time;
+        int t = cur.truck;
+        VanSim& v = vans[t];
+
+        while (ev < c.events.size() && c.events[ev].at_minute <= now + EPS) {
+            for (int ei : c.events[ev].edge_idxs) {
+                if (ei >= 0 && ei < n_edges) closed_now[ei] = 1;
+            }
+            ++ev;
+        }
+
+        if (v.path_pos >= static_cast<int>(v.path.size())) {
+            if (v.stop_idx >= static_cast<int>(plan[t].stops.size())) continue;
+            int target = station_node_idx(c, plan[t].stops[v.stop_idx].station_id);
+            if (v.node != target) continue;
+
+            const PlannedStop& ps = plan[t].stops[v.stop_idx];
+            v.load = v.load - ps.drop + ps.pickup;
+            StopOut so;
+            so.station_id = ps.station_id;
+            so.pickup = ps.pickup;
+            so.drop = ps.drop;
+            so.edge_ids = v.leg_edges;
+            v.out.stops.push_back(move(so));
+            v.leg_edges.clear();
+            v.stop_idx++;
+
+            if (v.stop_idx < static_cast<int>(plan[t].stops.size())) {
+                int nxt = station_node_idx(c, plan[t].stops[v.stop_idx].station_id);
+                PathResult pr = time_dependent_astar(c, v.node, nxt, v.time, &closed_now);
+                if (pr.found) {
+                    v.path = pr.edge_ids;
+                    v.path_pos = 0;
+                } else {
+                    v.path.clear();
+                    v.path_pos = 0;
+                }
+                pq.push({v.time, t});
+            }
+            continue;
+        }
+
+        int ei = c.find_edge(v.path[v.path_pos]);
+        if (ei < 0) {
+            v.path_pos++;
+            pq.push({v.time, t});
+            continue;
+        }
+
+        if (closed_now[ei]) {
+            int target = station_node_idx(c, plan[t].stops[v.stop_idx].station_id);
+            PathResult pr = time_dependent_astar(c, v.node, target, v.time, &closed_now);
+
+            RerouteLog rl;
+            rl.at_minute = v.time;
+            rl.truck_id = c.trucks[t].id;
+            rl.node_id = c.nodes[v.node].id;
+            rl.station_id = plan[t].stops[v.stop_idx].station_id;
+            for (int k = v.path_pos; k < static_cast<int>(v.path.size()); ++k) {
+                int oei = c.find_edge(v.path[k]);
+                if (oei >= 0 && closed_now[oei]) rl.closed_edge_ids.push_back(v.path[k]);
+            }
+            rl.old_edge_ids.assign(v.path.begin() + v.path_pos, v.path.end());
+            if (pr.found) rl.new_edge_ids = pr.edge_ids;
+            log.push_back(rl);
+            v.reroutes.push_back(rl);
+
+            if (pr.found) {
+                v.path = pr.edge_ids;
+                v.path_pos = 0;
+            } else {
+                v.path.clear();
+                v.path_pos = 0;
+            }
+            pq.push({v.time, t});
+            continue;
+        }
+
+        const Edge& e = c.edges[ei];
+        v.time += e.travel_minutes;
+        v.node = e.to;
+        v.leg_edges.push_back(e.id);
+        v.path_pos++;
+        pq.push({v.time, t});
+    }
+
+    vector<RouteOut> out;
+    for (auto& v : vans) {
+        if (!v.out.stops.empty()) out.push_back(move(v.out));
+    }
+    return out;
+}
+
+// ==========================================
 // File I/O (pure C stdio, MinGW safe)
 // ==========================================
 static bool read_entire_file(const char* path, string& out) {
@@ -718,6 +929,8 @@ bool load_case(const string& path, CaseV2& c) {
         for (int idx = s_idx; idx < e_idx; ++idx) {
             int evi = st.arr_items[idx];
             double at_m = st.as_double(st.get_field(evi, "at_minute"), 1e18);
+            Event ev;
+            ev.at_minute = at_m;
             int eids_f = st.get_field(evi, "edge_ids");
             if (eids_f >= 0 && st.vals[eids_f].kind == 4) {
                 int es = st.vals[eids_f].start;
@@ -727,10 +940,15 @@ bool load_case(const string& path, CaseV2& c) {
                     int e_idx_found = c.find_edge(eid);
                     if (e_idx_found >= 0) {
                         c.edges[e_idx_found].close_at = min(c.edges[e_idx_found].close_at, at_m);
+                        ev.edge_idxs.push_back(e_idx_found);
                     }
                 }
             }
+            c.events.push_back(move(ev));
         }
+        sort(c.events.begin(), c.events.end(), [](const Event& a, const Event& b) {
+            return a.at_minute < b.at_minute;
+        });
     }
 
     int stations_f = st.get_field(root, "stations");
@@ -814,6 +1032,50 @@ bool write_solution(const string& path, const vector<RouteOut>& routes) {
     return true;
 }
 
+static string reroute_path_for(const string& sol_path) {
+    size_t dot = sol_path.rfind(".json");
+    if (dot == string::npos) return sol_path + ".reroutes.json";
+    return sol_path.substr(0, dot) + ".reroutes.json";
+}
+
+static bool write_reroutes(const string& path, const vector<RerouteLog>& log) {
+    FILE* fp = fopen(path.c_str(), "wb");
+    if (!fp) return false;
+    string buf = "{\n  \"reroutes\": [\n";
+    for (size_t i = 0; i < log.size(); ++i) {
+        const RerouteLog& r = log[i];
+        buf += "    {\n";
+        buf += "      \"at_minute\": " + to_string(r.at_minute) + ",\n";
+        buf += "      \"truck_id\": \"" + r.truck_id + "\",\n";
+        buf += "      \"node_id\": \"" + r.node_id + "\",\n";
+        buf += "      \"station_id\": \"" + r.station_id + "\",\n";
+        buf += "      \"closed_edge_ids\": [";
+        for (size_t k = 0; k < r.closed_edge_ids.size(); ++k) {
+            buf += "\"" + r.closed_edge_ids[k] + "\"";
+            if (k + 1 < r.closed_edge_ids.size()) buf += ", ";
+        }
+        buf += "],\n";
+        buf += "      \"old_edge_ids\": [";
+        for (size_t k = 0; k < r.old_edge_ids.size(); ++k) {
+            buf += "\"" + r.old_edge_ids[k] + "\"";
+            if (k + 1 < r.old_edge_ids.size()) buf += ", ";
+        }
+        buf += "],\n";
+        buf += "      \"new_edge_ids\": [";
+        for (size_t k = 0; k < r.new_edge_ids.size(); ++k) {
+            buf += "\"" + r.new_edge_ids[k] + "\"";
+            if (k + 1 < r.new_edge_ids.size()) buf += ", ";
+        }
+        buf += "]\n    }";
+        if (i + 1 < log.size()) buf += ",";
+        buf += "\n";
+    }
+    buf += "  ]\n}\n";
+    if (!buf.empty()) fwrite(buf.data(), 1, buf.size(), fp);
+    fclose(fp);
+    return true;
+}
+
 int main(int argc, char* argv[]) {
     if (argc < 3) {
         fprintf(stderr, "Usage: ./solver_v2 <case.json> <solution.json>\n");
@@ -821,7 +1083,12 @@ int main(int argc, char* argv[]) {
     }
     CaseV2 c;
     if (!load_case(argv[1], c)) return 1;
-    vector<RouteOut> routes = solve_case_v2(c);
+
+    vector<PlannedRoute> plan = build_stop_plan(c);
+    vector<RerouteLog> log;
+    vector<RouteOut> routes = simulate_dynamic(c, plan, log);
+
     if (!write_solution(argv[2], routes)) return 1;
+    write_reroutes(reroute_path_for(argv[2]), log);
     return 0;
 }

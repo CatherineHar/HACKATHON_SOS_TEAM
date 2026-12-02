@@ -172,6 +172,7 @@
     <button id="btn-reset" class="secondary">↺ Reset</button>
     <div class="badge">Case: <b id="lbl-case">demo</b></div>
     <div class="badge">Solution: <b id="lbl-solution">—</b></div>
+    <div class="badge">Reroutes: <b id="lbl-reroutes">—</b></div>
     <div class="badge">Period: <span class="pill" id="lbl-period">morning</span></div>
     <div class="badge">Deadline: <b id="lbl-deadline">180</b> min</div>
     <div class="badge">Time: <b id="lbl-time">0.0</b> min</div>
@@ -211,6 +212,9 @@
     <div class="file-row">
       <label class="file-btn">📂 Case JSON<input type="file" id="in-case" accept=".json"></label>
       <label class="file-btn">🚚 Solution JSON<input type="file" id="in-sol" accept=".json"></label>
+    </div>
+    <div class="file-row">
+      <label class="file-btn">⟳ Reroute log (optional)<input type="file" id="in-reroutes" accept=".json"></label>
     </div>
     <div id="err-box" class="error-banner" style="margin-top:10px;"></div>
   </div>
@@ -543,6 +547,8 @@ function makeDemo() {
 let caseData = null;
 let solutionData = null;
 let solutionName = "—";
+let rerouteLog = [];
+let rerouteName = "—";
 let simResult = { ok: false, error: "not built", states: {} };
 let effectiveEvents = [];
 let manualClosures = [];
@@ -599,6 +605,7 @@ function rebuild() {
       } else {
         effectiveEvents = buildEvents();
         simResult = evaluateV2(caseData, solutionData, effectiveEvents);
+        attachReroutes();
       }
       buildTimelines();
     }
@@ -607,12 +614,24 @@ function rebuild() {
   }
   updateUI(); draw();
 }
+function attachReroutes() {
+  if (!simResult.ok) return;
+  (rerouteLog || []).forEach(r => {
+    const st = simResult.states[r.truck_id];
+    if (!st) return;
+    if (r.node_id == null && r.node != null) r.node_id = r.node;
+    st.reroutes.push(r);
+  });
+  simResult.metrics.reroute_count = Object.values(simResult.states)
+    .reduce((s, st) => s + st.reroutes.length, 0);
+}
 function initSim(resetManual) {
-  if (resetManual) manualClosures = [];
+  if (resetManual) { manualClosures = []; rerouteLog = []; rerouteName = "—"; }
   simTime = 0; isRunning = false; lastTs = null; prevSimTime = -0.001; activeActions = [];
   document.getElementById("btn-play").textContent = "▶ Start";
   document.getElementById("lbl-case").textContent = caseData ? (caseData.id || "custom") : "—";
   document.getElementById("lbl-solution").textContent = solutionName || "—";
+  document.getElementById("lbl-reroutes").textContent = rerouteName || "—";
   document.getElementById("lbl-period").textContent = caseData ? (caseData.period || "-") : "—";
   document.getElementById("lbl-deadline").textContent = (caseData && caseData.deadline_minutes != null) ? caseData.deadline_minutes : "—";
   rebuild();
@@ -1076,6 +1095,12 @@ document.getElementById("in-sol").onchange = (e) => {
   const file = e.target.files.item(0); if (!file) return;
   const reader = new FileReader();
   reader.onload = (ev) => { try { const parsed = JSON.parse(ev.target.result); solutionData = parsed.routes ? parsed : { routes: parsed }; solutionName = file.name; initSim(false); } catch (err) { showError("Failed to read solution JSON: " + err.message); } };
+  reader.readAsText(file); e.target.value = "";
+};
+document.getElementById("in-reroutes").onchange = (e) => {
+  const file = e.target.files.item(0); if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => { try { const parsed = JSON.parse(ev.target.result); rerouteLog = parsed.reroutes || parsed; rerouteName = file.name; document.getElementById("lbl-reroutes").textContent = rerouteName; rebuild(); } catch (err) { showError("Failed to read reroute log: " + err.message); } };
   reader.readAsText(file); e.target.value = "";
 };
 document.addEventListener("keydown", (e) => {

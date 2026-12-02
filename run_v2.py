@@ -50,6 +50,14 @@ def main():
         subprocess.run([str(SOLVER_BIN), str(p), str(sol_path)], check=True)
         ms = (time.perf_counter() - t0) * 1000.0
 
+        reroute_path = sol_path.with_name(sol_path.stem + ".reroutes.json")
+        solver_reroutes = 0
+        if reroute_path.exists():
+            try:
+                solver_reroutes = len(read_json(reroute_path).get("reroutes", []))
+            except Exception:
+                solver_reroutes = 0
+
         cpp_res = evaluate(case, read_json(sol_path))
         diff = case["difficulty"]
         stats.setdefault(diff, []).append((
@@ -68,6 +76,7 @@ def main():
             "cpp_km": round(cpp_res["distance_km"], 2),
             "greedy_makespan": round(g_res["makespan_minutes"], 2),
             "cpp_makespan": round(cpp_res["makespan_minutes"], 2),
+            "solver_reroutes": solver_reroutes,
             "runtime_ms": round(ms, 2),
         })
 

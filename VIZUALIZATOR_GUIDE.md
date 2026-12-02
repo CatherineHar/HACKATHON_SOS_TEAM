@@ -1,9 +1,10 @@
 # How to plug your solution into the visualizer
 
-The visualizer is a single file, [`vizualizator.html`](vizualizator.html). It needs **two inputs**:
+The visualizer is a single file, [`vizualizator.html`](vizualizator.html). It takes **three inputs** (two required, one optional):
 
 1. **Case JSON** — the task instance (city, roads, stations, vans, closures). Usually taken as-is from `benchmarks_v2/cases/*.json`.
 2. **Solution JSON** — the output of your algorithm in a strict format.
+3. **Reroute log JSON** *(optional)* — the list of re-planning events produced by your solver (see §6.1). Needed only to display the ⟳ reroute markers when your solution uses explicit `edge_ids`.
 
 If your code already solves the problem, you only need to **serialize the result into the Solution JSON format** (see below). The visualizer runs it through the same evaluator as `benchmarks_v2/benchmark.py` and animates the vans.
 
@@ -84,11 +85,14 @@ Format rules:
 1. Open [`vizualizator.html`](vizualizator.html) in a browser.
 2. In the **“1 · Benchmark input”** block:
    - **📂 Case JSON** → choose the case file;
-   - **🚚 Solution JSON** → choose your solution file.
+   - **🚚 Solution JSON** → choose your solution file;
+   - **⟳ Reroute log (optional)** → choose your reroute log file (see §6.1).
 3. The map rebuilds immediately; the **“2 · Benchmark results”** block shows `Complete`, `Metric 1 · max van time`, `Metric 2 · total distance`, and **“5 · Route sheets”** shows the routes.
 4. Press **▶ Start** — vans drive along the roads; on closures the reroute marker (⟳) is shown.
 
-Note: the visualizer does **not** generate a solution by itself — it only shows the Solution JSON you load. So you always need to provide **both** files: a Case JSON and your Solution JSON. The **Solution** badge on the top bar shows the loaded solution file name.
+The top bar shows three badges: **Case**, **Solution** and **Reroutes** — each displays the loaded file name (or `—` if not loaded).
+
+Note: the visualizer does **not** generate a solution by itself — it only shows the Solution JSON you load. So you always need to provide at least **two** files: a Case JSON and your Solution JSON. The reroute log is optional and only affects the ⟳ markers.
 
 ---
 
@@ -160,11 +164,48 @@ If a stop is at the current node, pass an empty list `"edge_ids": []`.
 
 Per `uniform_rules_for_everyone.txt`: for comparing **full solutions** use explicit `edge_ids` on every leg; for comparing **stop plans only** use the mode without `edge_ids` with the evaluator's router. Do not mix the two modes in one table.
 
+### 6.1. Reroute log (optional) — showing your own re-planning
+
+When your solution uses explicit `edge_ids`, the evaluator does **not** record reroutes (it only checks that the submitted path is valid). So the ⟳ markers stay empty. To display **your solver's** re-planning, provide a separate reroute log.
+
+The log is a JSON file with a single `"reroutes"` list:
+
+```json
+{
+  "reroutes": [
+    {
+      "at_minute": 2.0,
+      "truck_id": "v0",
+      "node_id": "X",
+      "station_id": "d",
+      "closed_edge_ids": ["X_D", "D_X"],
+      "old_edge_ids": ["X_D"],
+      "new_edge_ids": ["X_C", "C_D"]
+    }
+  ]
+}
+```
+
+Fields:
+- `at_minute` — simulation time when the re-planning happened;
+- `truck_id` — the van that re-planned;
+- `node_id` — the node where the van was when it re-planned (used to place the ⟳ marker);
+- `station_id` — the target stop of the current leg;
+- `closed_edge_ids` — the closed roads that hit the old path;
+- `old_edge_ids` — the remaining path before re-planning;
+- `new_edge_ids` — the new path after re-planning.
+
+The visualizer does **not** validate the log — it just draws the ⟳ markers and counts them. So the log must be produced by your solver. The reference solver [`solver_v2.cpp`](solver_v2.cpp) writes it next to the solution as `<solution>.reroutes.json`.
+
+**Important:** the reroute log is a separate file because the official evaluator requires the solution to contain **only** the `"routes"` key (`benchmarks_v2/benchmark.py` rejects any extra key). Do not feed the reroute log to `benchmark.py`.
+
 ---
 
 ## 7. Notes
 
 The visualizer never computes a solution on its own — the **▶ Start** button only plays the Solution JSON you loaded. If you want the browser to run your algorithm directly, you can still edit the code: [`vizualizator.html`](vizualizator.html) contains a `solveCase(caseData)` entry point (a reference greedy is included as `greedyV2`). It is no longer wired to any button, so to use it you would call it yourself and pass the result to `evaluateV2`.
+
+The reroute log is likewise only displayed, never generated: the visualizer attaches the loaded `reroutes` to the van states and draws the ⟳ markers. See §6.1.
 
 ---
 
@@ -213,3 +254,4 @@ Expected: `complete = true`, `makespan_minutes = 8`, `distance_km = 4.9`, `rerou
 - [ ] Each van's time ≤ `deadline_minutes`.
 - [ ] `python benchmarks_v2/benchmark.py evaluate <case> <solution>` yields `"complete": true`.
 - [ ] The solution file is loaded into the visualizer via **🚚 Solution JSON**, and the numbers in “2 · Benchmark results” match the evaluator output.
+- [ ] (Optional) The reroute log is loaded via **⟳ Reroute log** and the **Reroutes** badge shows its file name; the ⟳ markers appear during playback.
