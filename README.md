@@ -1,4 +1,4 @@
-```markdown
+
 <div align="center">
   <img src="./photo.png" alt="Team on an E-Scooter" width="600"/>
 </div>
@@ -114,4 +114,3 @@ This writes per-case metrics to `results/v2_comparison.csv`, saves individual so
 
 ```
 
-```
