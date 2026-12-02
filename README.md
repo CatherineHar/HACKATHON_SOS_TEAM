@@ -132,6 +132,8 @@ This writes per-case metrics to `results/charging_comparison.csv`, saves solutio
 
 ## Route Visualization (`vizualizator.html`)
 
+![vizualizator](/vizualizator_pic.png)
+
 1. Open `vizualizator.html` in any modern web browser.
 2. Select **Base** or **Advanced · charging** mode in the top bar (or let it auto-detect when loading a charging case).
 3. In the **1 · Benchmark input** panel, load:
