@@ -77,34 +77,6 @@ Evaluated with `run_charging.py` against the charging `greedy` baseline under th
 
 ---
 
-## Project Structure
-
-```text
-HACKATHON/
-├── benchmarks_v2/
-│   ├── cases/                  # 1,000 base input scenario JSON files
-│   ├── reference/              # Reference solutions for edge cases
-│   ├── benchmark.py            # Official evaluator and greedy baseline
-│   └── manifest.json           # Dataset manifest
-├── benchmarks_charging/        # 120 charging scenarios & evaluator
-├── results/
-│   ├── solutions/              # Base solution JSON & *.reroutes.json files
-│   ├── charging/               # Charging solution JSON & *.reroutes.json files
-│   ├── v2_comparison.csv       # Detailed metrics across all 1,000 base cases
-│   └── charging_comparison.csv # Detailed metrics across all 120 charging cases
-├── solver_v2.cpp               # Base C++ solver source code
-├── solver_v2.exe               # Compiled base executable
-├── solver_charging.cpp         # Advanced charging C++ solver source code
-├── solver_charging.exe         # Compiled charging executable
-├── run_v2.py                   # Base batch evaluation and comparison runner
-├── run_charging.py             # Charging batch evaluation and comparison runner
-├── vizualizator.html           # Interactive web route visualizer
-├── vizualizator_pic.png        # Visualizer preview screenshot
-├── photo.png                   # Team photo
-└── README.md                   # Project documentation
-
-```
-
 ---
 
 ## Build and Run
