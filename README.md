@@ -116,5 +116,3 @@ This writes per-case metrics to `results/v2_comparison.csv`, saves individual so
 
 3. Click **▶ Start** to animate van trajectories, scooter pickups/drop-offs, and road-closure detours.
 
-```
-
