@@ -103,6 +103,10 @@ This writes per-case metrics to `results/v2_comparison.csv`, saves individual so
 
 ## Route Visualization (`vizualizator.html`)
 
+<div align="center">
+  <img src="./vizualizator_pic.png" alt="Vizualizator" width="600"/>
+</div>
+
 1. Open `vizualizator.html` in any modern web browser.
 2. In the **1 · Benchmark input** panel, load:
 * **📂 Case JSON** — a scenario file from `benchmarks_v2/cases/` (e.g., `edge_closure_detour.json`);
