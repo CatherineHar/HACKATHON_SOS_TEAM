@@ -1139,10 +1139,7 @@ function drawInner() {
       const st = simResult.states && simResult.states[t.id]; if (!st) return;
       st.visits.forEach(v => {
         if (v.at_minute > prevSimTime + 1e-9 && v.at_minute <= simTime + 1e-9) {
-          activeActions.push({ i: i, station_id: v.station_id, pickup: v.pickup, drop: v.drop,
-            pickup_low: v.pickup_low, drop_low: v.drop_low,
-            pickup_charged: v.pickup_charged, drop_charged: v.drop_charged,
-            start: performance.now() });
+          activeActions.push({ i: i, station_id: v.station_id, pickup: v.pickup, drop: v.drop, start: performance.now() });
         }
       });
     });
@@ -1162,17 +1159,7 @@ function drawInner() {
     ctx.globalAlpha = 0.25 + 0.65 * k; ctx.stroke(); ctx.globalAlpha = 1;
     ctx.fillStyle = color; ctx.globalAlpha = 0.08 + 0.14 * k;
     ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-    let act;
-    if (a.pickup_low != null || a.drop_low != null || a.pickup_charged != null || a.drop_charged != null) {
-      const parts = [];
-      if (a.pickup_low) parts.push("+" + a.pickup_low + " low");
-      if (a.drop_low) parts.push("−" + a.drop_low + " low");
-      if (a.pickup_charged) parts.push("+" + a.pickup_charged + " chg");
-      if (a.drop_charged) parts.push("−" + a.drop_charged + " chg");
-      act = parts.join(" ") || "—";
-    } else {
-      act = a.pickup ? "+" + a.pickup : "−" + a.drop;
-    }
+    const act = a.pickup ? "+" + a.pickup : "−" + a.drop;
     ctx.fillStyle = color; ctx.font = "bold " + Math.round(13 * vs) + "px sans-serif"; ctx.textAlign = "center";
     ctx.fillText(act, p.x, p.y - R - 14 * vs);
   });

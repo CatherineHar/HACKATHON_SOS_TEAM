@@ -96,6 +96,50 @@ Note: the visualizer does **not** generate a solution by itself — it only show
 
 ---
 
+## 3.1. Two modes: Base and Advanced (charging)
+
+The top bar has a **Mode** selector:
+
+- **Base** — the standard `benchmarks_v2` task (stations, vans, closures). Uses `evaluateV2` / `greedyV2`.
+- **Advanced · charging** — the charging layer from [`benchmarks_charging/`](benchmarks_charging/README.md). Uses `evaluateCharging` / `greedyCharging`.
+
+When you load a case that contains `charging_stations`, the visualizer switches to **Advanced** automatically.
+
+### Advanced mode extras
+
+- **Depots** (charging stations) are drawn as purple circles with a ⚡ bolt.
+- **Stations with low-battery scooters** get a pulsing purple dashed ring and a `⚡N` badge (N = discharged scooters still to collect).
+- The **Low left (charging)** metric shows how many low scooters remain uncollected.
+- Route sheets show charging actions: `+N low`, `−N low`, `+N chg`, `−N chg`.
+- The legend gains **Depot (charging)**, **Low battery (collect)** and **⚡N discharged scooters to collect** entries.
+
+### Producing a solution
+
+The visualizer does **not** solve anything by itself — you load a Solution JSON
+produced by your solver. For the charging layer, build it with
+[`benchmarks_charging/charging_solver.py`](benchmarks_charging/charging_solver.py:1)
+(Python) or the C++ solver described in
+[`CHARGING_SOLVER_REPORT.md`](CHARGING_SOLVER_REPORT.md:1).
+
+### Charging solution format
+
+```json
+{
+  "routes": [
+    {"truck_id": "v0", "stops": [
+      {"station_id": "s000", "pickup_low": 5},
+      {"station_id": "c000", "drop_low": 5},
+      {"station_id": "c000", "pickup_charged": 5},
+      {"station_id": "s003", "drop_charged": 5}
+    ]}
+  ]
+}
+```
+
+Actions: `pickup_low`, `drop_low`, `pickup_charged`, `drop_charged` (all optional, default 0). `edge_ids` is supported as in Base mode. The JS evaluator mirrors [`benchmarks_charging/charging_benchmark.py`](benchmarks_charging/charging_benchmark.py:1) and was verified to match it on easy/medium/hard cases.
+
+---
+
 ## 4. What to change in your code (Python)
 
 Add a function that builds the solution dict from the case and writes it to JSON.
