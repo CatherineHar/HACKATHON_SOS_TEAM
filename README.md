@@ -1,4 +1,4 @@
-```markdown
+
 <div align="center">
   <img src="./photo.png" alt="Team on an E-Scooter" width="600"/>
 </div>
@@ -169,7 +169,3 @@ This writes per-case metrics to `results/charging_comparison.csv`, saves solutio
 
 
 4. Click **▶ Start** to animate van trajectories, scooter pickups/drop-offs, charging depot operations, and road-closure detours.
-
-```
-
-```
