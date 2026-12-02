@@ -174,6 +174,12 @@
     <div class="badge">Solution: <b id="lbl-solution">—</b></div>
     <div class="badge">Reroutes: <b id="lbl-reroutes">—</b></div>
     <div class="badge">Period: <span class="pill" id="lbl-period">morning</span></div>
+    <div class="badge">Mode:
+      <select id="sel-mode">
+        <option value="base" selected>Base</option>
+        <option value="advanced">Advanced · charging</option>
+      </select>
+    </div>
     <div class="badge">Deadline: <b id="lbl-deadline">180</b> min</div>
     <div class="badge">Time: <b id="lbl-time">0.0</b> min</div>
     <div class="badge">Speed:
@@ -246,6 +252,11 @@
         <div class="lbl">Reroutes</div>
         <div class="sub" id="m-reroutes-sub">due to closures</div>
       </div>
+      <div class="metric" id="m-low-card" style="display:none">
+        <div class="val" id="m-low" style="color:var(--purple)">0</div>
+        <div class="lbl">Low left (charging)</div>
+        <div class="sub" id="m-low-sub">scooters to charge</div>
+      </div>
     </div>
   </div>
 
@@ -277,6 +288,18 @@
         Closed road
       </div>
       <div class="li"><span style="color:#f59e0b;font-weight:800;font-size:16px;width:22px;text-align:center;display:inline-block">⟳</span>Reroute</div>
+      <div class="li" id="lg-depot" style="display:none">
+        <svg width="22" height="18" viewBox="0 0 22 18"><circle cx="11" cy="9" r="7.5" fill="none" stroke="#7c3aed" stroke-width="3"/><path d="M12 3l-4 6h3l-1 6 4-6h-3z" fill="#7c3aed"/></svg>
+        Depot (charging)
+      </div>
+      <div class="li" id="lg-low" style="display:none">
+        <svg width="22" height="18" viewBox="0 0 22 18"><circle cx="11" cy="9" r="7.5" fill="none" stroke="#a855f7" stroke-width="2" stroke-dasharray="3 2"/><circle cx="11" cy="9" r="2" fill="#a855f7"/></svg>
+        Low battery (collect)
+      </div>
+      <div class="li" id="lg-lowcount" style="display:none">
+        <span style="color:#a855f7;font-weight:800;font-size:15px;width:22px;text-align:center;display:inline-block">⚡</span>
+        Discharged scooters
+      </div>
     </div>
   </div>
 
@@ -349,6 +372,9 @@ function buildGraph(c) {
   ROADPAIRS = [...map.values()];
   STATION_BY_NODE = {};
   (c.stations || []).forEach(s => { STATION_BY_NODE[s.node_id] = s; });
+  CHARGERS = idx(c.charging_stations || []);
+  CHARGERS_BY_NODE = {};
+  (c.charging_stations || []).forEach(cs => { CHARGERS_BY_NODE[cs.node_id] = cs; });
 }
 function fastestPath(source, target, closed, period) {
   if (source === target) return { edges: [], minutes: 0, km: 0 };
@@ -519,6 +545,211 @@ function evaluateV2(c, solution, events) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
+/* ------------------------------ charging evaluator (mirror of charging_benchmark.py) ------------------------------ */
+function startCharging(cs, count, now) {
+  for (let i = 0; i < count; i++) {
+    let bi = 0;
+    for (let j = 1; j < cs.slotFree.length; j++) if (cs.slotFree[j] < cs.slotFree[bi]) bi = j;
+    const start = Math.max(now, cs.slotFree[bi]);
+    const finish = start + cs.charge_minutes;
+    cs.slotFree[bi] = finish;
+    cs.batches.push([finish, 1]);
+  }
+}
+function takeCharged(cs, count, now) {
+  cs.batches.sort((a, b) => a[0] - b[0]);
+  const ready = cs.batches.reduce((s, b) => s + (b[0] <= now + 1e-9 ? b[1] : 0), 0);
+  let waitUntil = now;
+  if (ready < count) {
+    let acc = 0;
+    for (const b of cs.batches) { acc += b[1]; if (acc >= count) { waitUntil = Math.max(now, b[0]); break; } }
+  }
+  let remaining = count; const kept = [];
+  for (const b of cs.batches) {
+    if (remaining > 0 && b[0] <= waitUntil + 1e-9) {
+      const take = Math.min(b[1], remaining); remaining -= take;
+      if (b[1] - take > 0) kept.push([b[0], b[1] - take]);
+    } else kept.push(b);
+  }
+  if (remaining > 0) throw new Error("Not enough scooters charging to pick up");
+  cs.batches = kept;
+  return waitUntil;
+}
+function evaluateCharging(c, solution, events) {
+  try {
+    const stations = idx(c.stations);
+    const chargers = idx(c.charging_stations || []);
+    const trucks = idx(c.trucks);
+    const period = c.period;
+    const plans = {};
+    for (const route of ((solution && solution.routes) || [])) {
+      const tid = route.truck_id;
+      if (!trucks[tid]) throw new Error("Unknown truck: " + tid);
+      if (plans[tid]) throw new Error("Repeated truck: " + tid);
+      plans[tid] = route.stops || [];
+    }
+    const stock = {};
+    Object.keys(stations).forEach(sid => { stock[sid] = { charged: stations[sid].available - stations[sid].low, low: stations[sid].low }; });
+    const chargerState = {};
+    Object.keys(chargers).forEach(cid => { chargerState[cid] = { slots: chargers[cid].slots, charge_minutes: chargers[cid].charge_minutes, batches: [], slotFree: new Array(chargers[cid].slots).fill(0) }; });
+    const states = {}, heap = [];
+    for (const tid of Object.keys(trucks)) {
+      const t = trucks[tid];
+      states[tid] = { truck_id: tid, node: t.start_node_id, capacity: t.capacity, load_low: 0, load_charged: 0,
+        distance_km: 0, minutes: 0, edge_ids: [], traversals: [], visits: [], stop_index: 0, leg_edge_index: 0,
+        previous_route: null, reroutes: [], unserved_stops: [] };
+      heap.push([0, tid]);
+    }
+    const ev = [...events].sort((a, b) => a.at_minute - b.at_minute);
+    const closed = new Set(); let nextEvent = 0;
+    const pop = () => { let bi = 0; for (let i = 1; i < heap.length; i++) if (heap[i][0] < heap[bi][0]) bi = i; return heap.splice(bi, 1)[0]; };
+    let guard = 0;
+    while (heap.length && guard++ < 200000) {
+      const item = pop();
+      let minute = item[0]; const tid = item[1];
+      while (nextEvent < ev.length && ev[nextEvent].at_minute <= minute + 1e-9) { for (const id of ev[nextEvent].edge_ids) closed.add(id); nextEvent++; }
+      const st = states[tid];
+      const stops = plans[tid] || [];
+      st.minutes = minute;
+      while (st.stop_index < stops.length) {
+        const stop = stops[st.stop_index];
+        const sid = stop.station_id;
+        const isStation = !!stations[sid], isCharger = !!chargers[sid];
+        if (!isStation && !isCharger) throw new Error("Unknown station: " + sid);
+        const target = isStation ? stations[sid].node_id : chargers[sid].node_id;
+        const current = st.node;
+        let remaining;
+        if (Array.isArray(stop.edge_ids)) {
+          remaining = stop.edge_ids.slice(st.leg_edge_index);
+          if (remaining.length === 0 && current !== target) throw new Error(tid + ": path does not reach " + sid);
+        } else {
+          const p = fastestPath(current, target, closed, period);
+          remaining = p ? p.edges : null;
+          const previous = st.previous_route;
+          if (previous !== null && previous.some(id => closed.has(id))) {
+            st.reroutes.push({ at_minute: minute, node_id: current, station_id: sid,
+              closed_edge_ids: [...new Set(previous.filter(id => closed.has(id)))].sort(),
+              new_edge_ids: remaining ? [...remaining] : null });
+          }
+        }
+        if (remaining === null) { st.unserved_stops = stops.slice(st.stop_index).map(s => s.station_id); break; }
+        if (remaining.length) {
+          const edge = EDGES[remaining[0]];
+          if (!edge || edge.from !== current || closed.has(edge.id)) throw new Error(tid + ": invalid or closed edge " + remaining[0] + " at minute " + minute);
+          const arrival = minute + edge.travel_minutes[period];
+          if (arrival > c.deadline_minutes + 1e-9) throw new Error(tid + ": deadline exceeded");
+          st.edge_ids.push(edge.id);
+          st.traversals.push({ edge_id: edge.id, depart_minute: minute, arrive_minute: arrival });
+          st.distance_km += edge.distance_km;
+          st.node = edge.to; st.leg_edge_index++;
+          st.previous_route = remaining.slice(1);
+          heap.push([arrival, tid]);
+          break;
+        }
+        const pickup_low = stop.pickup_low || 0, drop_low = stop.drop_low || 0;
+        const pickup_charged = stop.pickup_charged || 0, drop_charged = stop.drop_charged || 0;
+        if (isStation) {
+          if (pickup_low > stock[sid].low) throw new Error(tid + ": not enough low at " + sid);
+          if (pickup_charged > stock[sid].charged) throw new Error(tid + ": not enough charged at " + sid);
+          if (drop_charged > st.load_charged) throw new Error(tid + ": not enough charged load for " + sid);
+          stock[sid].low -= pickup_low;
+          stock[sid].charged -= pickup_charged;
+          st.load_low += pickup_low;
+          st.load_charged += pickup_charged - drop_charged;
+          stock[sid].charged += drop_charged;
+        } else {
+          if (drop_low > st.load_low) throw new Error(tid + ": not enough low load for " + sid);
+          st.load_low -= drop_low;
+          startCharging(chargerState[sid], drop_low, minute);
+          if (pickup_charged > 0) { minute = takeCharged(chargerState[sid], pickup_charged, minute); st.load_charged += pickup_charged; }
+        }
+        if (st.load_low + st.load_charged > st.capacity) throw new Error(tid + ": capacity exceeded");
+        st.minutes = minute;
+        st.visits.push({ station_id: sid, at_minute: minute, pickup_low, drop_low, pickup_charged, drop_charged,
+          load_low: st.load_low, load_charged: st.load_charged, edges_traversed: st.edge_ids.length });
+        st.stop_index++; st.leg_edge_index = 0; st.previous_route = null;
+      }
+    }
+    const stList = Object.values(stations);
+    const target = stList.reduce((a, s) => a + s.target, 0);
+    const unmet = stList.reduce((a, s) => a + Math.max(0, s.target - stock[s.id].charged), 0);
+    const lowLeft = stList.reduce((a, s) => a + stock[s.id].low, 0);
+    const routeList = Object.values(states);
+    const makespan = routeList.reduce((m, r) => Math.max(m, r.minutes), 0);
+    const distance = routeList.reduce((s, r) => s + r.distance_km, 0);
+    const vehMin = routeList.reduce((s, r) => s + r.minutes, 0);
+    const reroutes = routeList.reduce((s, r) => s + r.reroutes.length, 0);
+    const complete = unmet === 0 && lowLeft === 0 && routeList.every(r => r.unserved_stops.length === 0 && r.load_low === 0 && r.load_charged === 0);
+    return { ok: true, metrics: { unmet_target: unmet, target_coverage: target ? 1 - unmet / target : 1, low_left: lowLeft,
+      makespan_minutes: makespan, distance_km: distance, vehicle_minutes: vehMin, reroute_count: reroutes, complete },
+      states: states, stations: stations, chargers: chargers };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
+/* ------------------------------ charging greedy (mirror of charging_solver.py) ------------------------------ */
+function greedyCharging(c) {
+  const stations = idx(c.stations);
+  const chargers = idx(c.charging_stations || []);
+  const trucks = [...c.trucks].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const capacity = trucks[0].capacity;
+  const lowRemaining = {}, charged = {}, need = {}, surplus = {};
+  Object.keys(stations).forEach(sid => {
+    const s = stations[sid];
+    lowRemaining[sid] = s.low; charged[sid] = s.available - s.low;
+    need[sid] = Math.max(0, s.target - charged[sid]); surplus[sid] = Math.max(0, charged[sid] - s.target);
+  });
+  const nodeOf = sid => stations[sid] ? stations[sid].node_id : chargers[sid].node_id;
+  const EMPTY = new Set();
+  const nearest = (from, cands) => {
+    let best = null;
+    for (const sid of cands) { const p = fastestPath(from, nodeOf(sid), EMPTY, c.period); if (!p) continue; if (!best || p.minutes < best[1]) best = [sid, p.minutes]; }
+    return best;
+  };
+  const stops = {}, pos = {}, time = {};
+  trucks.forEach(t => { stops[t.id] = []; pos[t.id] = t.start_node_id; time[t.id] = 0; });
+  const go = (tid, to) => { const p = fastestPath(pos[tid], to, EMPTY, c.period); if (!p) return false; time[tid] += p.minutes; pos[tid] = to; return true; };
+  const earliest = () => trucks.reduce((a, b) => (time[a.id] <= time[b.id] ? a : b)).id;
+  const collect = (tid, pool, action) => {
+    let load = 0;
+    while (load < capacity) {
+      const srcs = Object.keys(stations).filter(sid => pool[sid] > 0);
+      if (!srcs.length) break;
+      const pick = nearest(pos[tid], srcs); if (!pick) break;
+      const sid = pick[0]; const take = Math.min(capacity - load, pool[sid]);
+      go(tid, nodeOf(sid)); stops[tid].push({ station_id: sid, [action]: take });
+      pool[sid] -= take; load += take;
+    }
+    return load;
+  };
+  const deliver = (tid, count) => {
+    while (count > 0) {
+      const recvs = Object.keys(stations).filter(sid => need[sid] > 0);
+      if (!recvs.length) break;
+      const pick = nearest(pos[tid], recvs); if (!pick) break;
+      const rid = pick[0]; const take = Math.min(count, need[rid]);
+      go(tid, nodeOf(rid)); stops[tid].push({ station_id: rid, drop_charged: take });
+      need[rid] -= take; count -= take;
+    }
+  };
+  while (Object.keys(stations).some(sid => lowRemaining[sid] > 0)) {
+    const tid = earliest();
+    const load = collect(tid, lowRemaining, "pickup_low");
+    if (load === 0) break;
+    const pick = nearest(pos[tid], Object.keys(chargers)); if (!pick) break;
+    const cid = pick[0];
+    go(tid, nodeOf(cid));
+    stops[tid].push({ station_id: cid, drop_low: load }, { station_id: cid, pickup_charged: load });
+    deliver(tid, load);
+  }
+  while (Object.keys(stations).some(sid => surplus[sid] > 0)) {
+    const tid = earliest();
+    const load = collect(tid, surplus, "pickup_charged");
+    if (load === 0) break;
+    deliver(tid, load);
+  }
+  return { routes: trucks.map(t => ({ truck_id: t.id, stops: stops[t.id] })).filter(r => r.stops.length) };
+}
+
 /* ------------------------------ demo case ------------------------------ */
 function biedge(edges, a, b, km, mins) {
   edges.push({ id: a + "_" + b, from: a, to: b, distance_km: km, travel_minutes: { morning: mins, daytime: mins, evening: mins, night: mins } });
@@ -553,6 +784,11 @@ let simResult = { ok: false, error: "not built", states: {} };
 let effectiveEvents = [];
 let manualClosures = [];
 let stationTimeline = {};
+let stationLowTimeline = {};
+let stationChargedTimeline = {};
+let mode = "base";
+let CHARGERS = {};
+let CHARGERS_BY_NODE = {};
 let simTime = 0, isRunning = false, lastTs = null;
 let prevSimTime = -0.001, activeActions = [];
 let themeMode = "auto", currentTheme = "light";
@@ -570,20 +806,43 @@ function buildEvents() {
   return ev.sort((a, b) => a.at_minute - b.at_minute);
 }
 function buildTimelines() {
-  stationTimeline = {};
-  ((caseData && caseData.stations) || []).forEach(s => { stationTimeline[s.id] = []; });
+  stationTimeline = {}; stationLowTimeline = {}; stationChargedTimeline = {};
+  ((caseData && caseData.stations) || []).forEach(s => { stationTimeline[s.id] = []; stationLowTimeline[s.id] = []; stationChargedTimeline[s.id] = []; });
   if (!simResult.ok) return;
+  const advanced = mode === "advanced" && (caseData.charging_stations || []).length;
   Object.values(simResult.states).forEach(st => {
     st.visits.forEach(v => {
-      (stationTimeline[v.station_id] = stationTimeline[v.station_id] || []).push({ at: v.at_minute, delta: v.drop - v.pickup });
+      if (advanced) {
+        const dLow = -(v.pickup_low || 0);
+        const dCharged = (v.drop_charged || 0) - (v.pickup_charged || 0);
+        (stationLowTimeline[v.station_id] = stationLowTimeline[v.station_id] || []).push({ at: v.at_minute, delta: dLow });
+        (stationChargedTimeline[v.station_id] = stationChargedTimeline[v.station_id] || []).push({ at: v.at_minute, delta: dCharged });
+        (stationTimeline[v.station_id] = stationTimeline[v.station_id] || []).push({ at: v.at_minute, delta: dLow + dCharged });
+      } else {
+        (stationTimeline[v.station_id] = stationTimeline[v.station_id] || []).push({ at: v.at_minute, delta: v.drop - v.pickup });
+      }
     });
   });
-  Object.values(stationTimeline).forEach(arr => arr.sort((a, b) => a.at - b.at));
+  [stationTimeline, stationLowTimeline, stationChargedTimeline].forEach(tl => Object.values(tl).forEach(arr => arr.sort((a, b) => a.at - b.at)));
 }
 function stationInitial(sid) { const s = ((caseData && caseData.stations) || []).find(x => x.id === sid); return s ? s.available : 0; }
 function liveAvailable(sid, t) {
   let v = stationInitial(sid);
   const arr = stationTimeline[sid] || [];
+  for (let i = 0; i < arr.length; i++) { if (arr[i].at <= t + 1e-9) v += arr[i].delta; else break; }
+  return v;
+}
+function liveLow(sid, t) {
+  const s = ((caseData && caseData.stations) || []).find(x => x.id === sid);
+  let v = s ? (s.low || 0) : 0;
+  const arr = stationLowTimeline[sid] || [];
+  for (let i = 0; i < arr.length; i++) { if (arr[i].at <= t + 1e-9) v += arr[i].delta; else break; }
+  return v;
+}
+function liveCharged(sid, t) {
+  const s = ((caseData && caseData.stations) || []).find(x => x.id === sid);
+  let v = s ? (s.available - (s.low || 0)) : 0;
+  const arr = stationChargedTimeline[sid] || [];
   for (let i = 0; i < arr.length; i++) { if (arr[i].at <= t + 1e-9) v += arr[i].delta; else break; }
   return v;
 }
@@ -604,7 +863,9 @@ function rebuild() {
         simResult = { ok: false, error: "no solution loaded", states: {}, stations: {} };
       } else {
         effectiveEvents = buildEvents();
-        simResult = evaluateV2(caseData, solutionData, effectiveEvents);
+        simResult = (mode === "advanced" && (caseData.charging_stations || []).length)
+          ? evaluateCharging(caseData, solutionData, effectiveEvents)
+          : evaluateV2(caseData, solutionData, effectiveEvents);
         attachReroutes();
       }
       buildTimelines();
@@ -634,6 +895,7 @@ function initSim(resetManual) {
   document.getElementById("lbl-reroutes").textContent = rerouteName || "—";
   document.getElementById("lbl-period").textContent = caseData ? (caseData.period || "-") : "—";
   document.getElementById("lbl-deadline").textContent = (caseData && caseData.deadline_minutes != null) ? caseData.deadline_minutes : "—";
+  updateLegendVisibility();
   rebuild();
   applyTheme();
 }
@@ -655,7 +917,14 @@ function truckSample(st, t) {
   const last = EDGES[trav[trav.length - 1].edge_id]; const n = NODES[last.to];
   return { x: n.x_km, y: n.y_km };
 }
-function truckLoad(st, t) { let load = 0; for (const v of st.visits) { if (v.at_minute <= t + 1e-9) load = v.load_after; else break; } return load; }
+function truckLoad(st, t) {
+  let load = 0;
+  for (const v of st.visits) {
+    if (v.at_minute <= t + 1e-9) load = (v.load_after != null) ? v.load_after : ((v.load_low || 0) + (v.load_charged || 0));
+    else break;
+  }
+  return load;
+}
 function truckActiveIndex(st, t) { for (let i = 0; i < st.visits.length; i++) if (st.visits[i].at_minute > t + 1e-9) return i; return st.visits.length; }
 
 /* ------------------------------ rendering ------------------------------ */
@@ -770,9 +1039,13 @@ function drawInner() {
     ctx.fillText("⛔", mx, my + 1 * vs); ctx.textBaseline = "alphabetic";
   });
 
+  // advanced mode flag (must be declared before it is used below)
+  const advanced = mode === "advanced" && (caseData && (caseData.charging_stations || []).length);
+
   // intersections (nodes without a station)
   Object.values(NODES).forEach(n => {
     if (STATION_BY_NODE[n.id]) return;
+    if (advanced && CHARGERS_BY_NODE[n.id]) return; // depot node: drawn as a depot, not an intersection
     const p = toPx(n.x_km, n.y_km);
     ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, R * 0.3), 0, Math.PI * 2);
     ctx.fillStyle = col.muted; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
@@ -793,7 +1066,47 @@ function drawInner() {
     ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.lineWidth = 4.5 * vs; ctx.strokeStyle = ring; ctx.stroke();
     if (R >= 11) drawScooterIcon(ctx, p.x, p.y, R * 0.78, col.iconLine);
     else { ctx.beginPath(); ctx.arc(p.x, p.y, R * 0.45, 0, Math.PI * 2); ctx.fillStyle = ring; ctx.fill(); }
+    // low-battery ring (advanced mode): stations that still have scooters to collect
+    if (advanced) {
+      const low = liveLow(s.id, simTime);
+      if (low > 0) {
+        const pulse2 = 0.6 + 0.4 * Math.sin(performance.now() / 420);
+        ctx.save();
+        ctx.beginPath(); ctx.arc(p.x, p.y, R + (7 + 2 * pulse2) * vs, 0, Math.PI * 2);
+        ctx.strokeStyle = "#a855f7"; ctx.lineWidth = 2.4 * vs; ctx.setLineDash([4 * vs, 3 * vs]);
+        ctx.globalAlpha = 0.55 + 0.4 * pulse2; ctx.stroke(); ctx.setLineDash([]);
+        ctx.restore();
+        ctx.fillStyle = "#a855f7"; ctx.font = "bold " + Math.round(11 * vs) + "px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("⚡" + low, p.x, p.y - R - 12 * vs);
+      }
+    }
   });
+
+  // depots (charging stations) — advanced mode
+  if (advanced) {
+    Object.values(CHARGERS).forEach(cs => {
+      const node = NODES[cs.node_id]; if (!node) return;
+      const p = toPx(node.x_km, node.y_km);
+      const dr = R * 0.92;
+      ctx.save();
+      ctx.shadowColor = isDarkTheme() ? "rgba(0,0,0,0.55)" : "rgba(15,23,42,0.22)";
+      ctx.shadowBlur = 10 * vs; ctx.shadowOffsetY = 2 * vs;
+      ctx.beginPath(); ctx.arc(p.x, p.y, dr, 0, Math.PI * 2); ctx.fillStyle = col.nodeFill; ctx.fill();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(p.x, p.y, dr, 0, Math.PI * 2); ctx.lineWidth = 4.5 * vs; ctx.strokeStyle = "#7c3aed"; ctx.stroke();
+      ctx.fillStyle = "#7c3aed";
+      ctx.beginPath();
+      ctx.moveTo(p.x + dr * 0.12, p.y - dr * 0.62);
+      ctx.lineTo(p.x - dr * 0.34, p.y + dr * 0.08);
+      ctx.lineTo(p.x - dr * 0.02, p.y + dr * 0.08);
+      ctx.lineTo(p.x - dr * 0.12, p.y + dr * 0.62);
+      ctx.lineTo(p.x + dr * 0.34, p.y - dr * 0.08);
+      ctx.lineTo(p.x + dr * 0.02, p.y - dr * 0.08);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#7c3aed"; ctx.font = "bold " + Math.round(10 * vs) + "px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(cs.id, p.x, p.y + dr + 12 * vs);
+    });
+  }
 
   // trucks (always visible)
   ((caseData && caseData.trucks) || []).forEach((t, i) => {
@@ -826,7 +1139,10 @@ function drawInner() {
       const st = simResult.states && simResult.states[t.id]; if (!st) return;
       st.visits.forEach(v => {
         if (v.at_minute > prevSimTime + 1e-9 && v.at_minute <= simTime + 1e-9) {
-          activeActions.push({ i: i, station_id: v.station_id, pickup: v.pickup, drop: v.drop, start: performance.now() });
+          activeActions.push({ i: i, station_id: v.station_id, pickup: v.pickup, drop: v.drop,
+            pickup_low: v.pickup_low, drop_low: v.drop_low,
+            pickup_charged: v.pickup_charged, drop_charged: v.drop_charged,
+            start: performance.now() });
         }
       });
     });
@@ -846,7 +1162,17 @@ function drawInner() {
     ctx.globalAlpha = 0.25 + 0.65 * k; ctx.stroke(); ctx.globalAlpha = 1;
     ctx.fillStyle = color; ctx.globalAlpha = 0.08 + 0.14 * k;
     ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-    const act = a.pickup ? "+" + a.pickup : "−" + a.drop;
+    let act;
+    if (a.pickup_low != null || a.drop_low != null || a.pickup_charged != null || a.drop_charged != null) {
+      const parts = [];
+      if (a.pickup_low) parts.push("+" + a.pickup_low + " low");
+      if (a.drop_low) parts.push("−" + a.drop_low + " low");
+      if (a.pickup_charged) parts.push("+" + a.pickup_charged + " chg");
+      if (a.drop_charged) parts.push("−" + a.drop_charged + " chg");
+      act = parts.join(" ") || "—";
+    } else {
+      act = a.pickup ? "+" + a.pickup : "−" + a.drop;
+    }
     ctx.fillStyle = color; ctx.font = "bold " + Math.round(13 * vs) + "px sans-serif"; ctx.textAlign = "center";
     ctx.fillText(act, p.x, p.y - R - 14 * vs);
   });
@@ -916,6 +1242,13 @@ function updateUI() {
     document.getElementById("m-unmet").textContent = m.unmet_target;
     document.getElementById("m-unmet-sub").textContent = "coverage " + fmt(m.target_coverage * 100, 0) + "%";
     document.getElementById("m-reroutes").textContent = m.reroute_count;
+    const adv = mode === "advanced" && (caseData && (caseData.charging_stations || []).length);
+    document.getElementById("m-low-card").style.display = adv ? "" : "none";
+    if (adv) {
+      document.getElementById("m-low").textContent = m.low_left;
+      document.getElementById("m-low").style.color = m.low_left === 0 ? "var(--green)" : "var(--purple)";
+      document.getElementById("m-low-sub").textContent = m.low_left === 0 ? "all charged" : "scooters to charge";
+    }
     showError(null);
   } else {
     ["m-complete", "m-makespan", "m-dist", "m-unmet", "m-reroutes"].forEach(id => { document.getElementById(id).textContent = "—"; });
@@ -957,8 +1290,19 @@ function updateUI() {
     let prevCount = 0;
     const rows = st.visits.map((v, k) => {
       const cls = k === activeIdx ? "step-active" : (k < activeIdx ? "step-done" : "");
-      const act = v.pickup ? "+" + v.pickup : ("−" + v.drop);
-      const kind = v.pickup ? "pickup" : "drop";
+      let act, kind;
+      if (v.pickup_low != null || v.drop_low != null || v.pickup_charged != null || v.drop_charged != null) {
+        const parts = [];
+        if (v.pickup_low) parts.push("+" + v.pickup_low + " low");
+        if (v.drop_low) parts.push("−" + v.drop_low + " low");
+        if (v.pickup_charged) parts.push("+" + v.pickup_charged + " chg");
+        if (v.drop_charged) parts.push("−" + v.drop_charged + " chg");
+        act = parts.join(" ") || "—";
+        kind = CHARGERS[v.station_id] ? "depot" : "station";
+      } else {
+        act = v.pickup ? "+" + v.pickup : ("−" + v.drop);
+        kind = v.pickup ? "pickup" : "drop";
+      }
       const legEdges = st.traversals.slice(prevCount, v.edges_traversed);
       const legMin = legEdges.reduce((s, tv) => s + (tv.arrive_minute - tv.depart_minute), 0);
       const legKm = legEdges.reduce((s, tv) => s + (EDGES[tv.edge_id] ? EDGES[tv.edge_id].distance_km : 0), 0);
@@ -983,6 +1327,12 @@ function showError(msg) {
   const el = document.getElementById("err-box");
   if (!msg) { el.style.display = "none"; el.textContent = ""; return; }
   el.textContent = "⚠ " + msg; el.style.display = "block";
+}
+function updateLegendVisibility() {
+  const adv = mode === "advanced" && (caseData && (caseData.charging_stations || []).length);
+  document.getElementById("lg-depot").style.display = adv ? "" : "none";
+  document.getElementById("lg-low").style.display = adv ? "" : "none";
+  document.getElementById("lg-lowcount").style.display = adv ? "" : "none";
 }
 
 /* ------------------------------ view controls ------------------------------ */
@@ -1079,6 +1429,7 @@ document.getElementById("btn-play").onclick = () => {
 };
 document.getElementById("btn-reset").onclick = () => { simTime = 0; isRunning = false; lastTs = null; document.getElementById("btn-play").textContent = "▶ Start"; updateUI(); draw(); };
 document.getElementById("sel-theme").onchange = (e) => { themeMode = e.target.value; applyTheme(); };
+document.getElementById("sel-mode").onchange = (e) => { mode = e.target.value; updateLegendVisibility(); rebuild(); };
 document.getElementById("vc-in").onclick = () => zoomAt(1.25, canvas.clientWidth / 2, canvas.clientHeight / 2);
 document.getElementById("vc-out").onclick = () => zoomAt(1 / 1.25, canvas.clientWidth / 2, canvas.clientHeight / 2);
 document.getElementById("vc-fit").onclick = () => resetView();
@@ -1088,7 +1439,7 @@ document.getElementById("btn-show-ui").onclick = () => toggleFocus();
 document.getElementById("in-case").onchange = (e) => {
   const file = e.target.files.item(0); if (!file) return;
   const reader = new FileReader();
-  reader.onload = (ev) => { try { caseData = JSON.parse(ev.target.result); resetView(); initSim(true); } catch (err) { showError("Failed to read case JSON: " + err.message); } };
+  reader.onload = (ev) => { try { caseData = JSON.parse(ev.target.result); if ((caseData.charging_stations || []).length) { mode = "advanced"; document.getElementById("sel-mode").value = "advanced"; } resetView(); initSim(true); } catch (err) { showError("Failed to read case JSON: " + err.message); } };
   reader.readAsText(file); e.target.value = "";
 };
 document.getElementById("in-sol").onchange = (e) => {
